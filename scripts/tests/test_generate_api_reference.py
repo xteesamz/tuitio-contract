@@ -14,12 +14,21 @@ import generate_api_reference
 from tuitio_ci.jsonio import CIError
 from tuitio_ci.spec import (
     clean_doc,
+    format_type_code,
+    format_type_md,
     load_contract_spec,
     parse_contract_spec,
     render_reference,
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "spec"
+
+
+class BytesNTests(unittest.TestCase):
+    def test_fixed_size_bytes_render(self) -> None:
+        value = {"bytes_n": {"n": 32}}
+        self.assertEqual(format_type_code(value), "BytesN<32>")
+        self.assertEqual(format_type_md(value, None), "`BytesN<32>`")
 
 
 class RenderTests(unittest.TestCase):
