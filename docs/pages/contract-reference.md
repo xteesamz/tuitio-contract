@@ -11,16 +11,16 @@ enums; values below are the on-chain codes.
 
 Errors: `AlreadyInitialized=1, NotInitialized=2, NotAdmin=3,
 InstitutionNotFound=4, InstitutionExists=5, InvalidStatus=6, InvalidMetadata=7,
-NoPendingAdmin=8, NoPendingUpgrade=9, UpgradeTimelockActive=10`
+NoPendingAdmin=8`
 
 ### `initialize(admin: Address) -> Result<(), Error>`
 Sets the registry admin. Callable once. **Auth:** none (deployment-time).
 
 ### `register(caller: Address, payout: Address, name: String, country: String) -> Result<(), Error>`
 Self-register as an institution, starting `Pending`. `name` is 1–128 bytes;
-`country` is exactly 2 bytes (ISO alpha-2). Contact metadata starts empty and
-can be set with `update_contact`. **Auth:** `caller`. Emits
-`institution_registered`.
+`country` is exactly 2 bytes (ISO alpha-2). Re-registering an existing address
+fails with `InstitutionExists`, so a `Verified` or `Suspended` record cannot be
+reset to `Pending`. **Auth:** `caller`. Emits `institution_registered`.
 
 ### `verify(institution: Address) -> Result<(), Error>`
 Promote a `Pending` or `Suspended` institution to `Verified`. **Auth:** registry
@@ -89,13 +89,14 @@ TermNotFound=4, InstitutionNotVerified=5, InvalidAmount=6, InvalidTermCount=7,
 GrantNotActive=8, TermNotPending=9, TermNotAttested=10, TermNotDisputed=11,
 OutOfOrderTerm=12, DisputeWindowOpen=13, DisputeWindowClosed=14, Overflow=15,
 SettlementInFlight=16, InvalidDisputeWindow=17, BatchTooLarge=18,
-InvalidEvidenceHash=19, NoPendingUpgrade=20,
-UpgradeTimelockActive=21`
+InvalidEvidenceHash=19, TemplateNotFound=20, InvalidBatchSize=21`
 
 ### `initialize(admin: Address, registry: Address, dispute_window: u64) -> Result<(), Error>`
 Configure the escrow. `admin` resolves disputes (separate role from the
 registry admin by design). `dispute_window` is in seconds and must be
-non-zero. **Auth:** none (deployment-time).
+non-zero. **Auth:** none (deployment-time). The stored `Config` also includes
+`max_batch_size`, initialised to `MAX_SWEEP` (20), which bounds every batched
+entrypoint.
 
 ### `create_grant(sponsor, beneficiary, institution, token_id, term_amount: i128, terms_total: u32) -> Result<u64, Error>`
 Creates a grant and pulls `term_amount × terms_total` from the sponsor into
@@ -123,7 +124,15 @@ dispute window, returning how many were released. Permissionless, like
 batch: cancelled grants, unattested or still-disputable terms, unknown ids,
 and institutions suspended after attesting — that last case would otherwise
 trap and revert every other settlement in the same transaction. Rejects a
-batch larger than 20 with `BatchTooLarge`.
+batch larger than the configured `max_batch_size` with `BatchTooLarge`. The
+default is 20 and the allowed ceiling is 100; keep batches at or below the
+recommended size of 20 for predictable resource use.
+
+### `settleable(grant_ids: Vec<u64>) -> Result<Vec<u64>, Error>`
+Read-only preview of which grants in a batch `sweep` would settle right now,
+preserving input order and dropping unknown or ineligible ids. Enforces the
+same configurable `max_batch_size` limit as `sweep`; the recommended batch
+size is 20.
 
 ### `dispute_term(grant_id: u64, term_index: u32) -> Result<(), Error>`
 Freezes an attested term before its window closes. **Auth:** the grant's
@@ -159,6 +168,16 @@ beneficiary's grant index. Emits `grant_pruned` once per removed grant.
 - `settleable(grant_ids) -> Result<Vec<u64>, Error>` — prefilter a sweep batch
 - `locked_amount(grant_id) -> Result<i128, Error>` — amount still in escrow
 - `get_config() -> Result<Config, Error>` · `next_grant_id() -> u64`
+
+### Batch configuration
+- `get_max_batch_size() -> Result<u32, Error>` returns the active limit
+  (default 20).
+- `set_max_batch_size(max_batch_size: u32) -> Result<(), Error>` updates it.
+  **Auth:** escrow admin. Accepts 1..=100 (`MAX_BATCH_SIZE_CEILING`); zero or
+  above the ceiling returns `InvalidBatchSize`.
+- Both batched entrypoints (`sweep` and `settleable`) enforce the limit. The
+  recommended batch size for each is 20; there is no `batch_attest` entrypoint
+  in this contract.
 
 ## Upgrades
 
